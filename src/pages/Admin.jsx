@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Link, Navigate } from 'react-router-dom'
-import { useAuth } from '../hooks/useAuth'
+import { Navigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { DECADES, yearToDecade } from '../lib/decades'
 import { GENRES } from '../lib/genres'
@@ -12,7 +11,7 @@ import { lookupBillboardPeak, lookupBillboard200Peak } from '../lib/billboard'
 import { todayEST } from '../lib/date'
 import RoundsFields, { ROUNDS_GAMES, ROUNDS_ONLY, usedSongs, validateRounds, cleanRounds, firstSongFields, countWord } from './AdminRounds'
 import { dayLevel } from '../lib/drafts'
-import { PlayCounts, GivePremium } from './AdminPlayers'
+import AdminTabs, { useAdmin } from './AdminTabs'
 
 const GAMES = [
   { slug: 'one-bar',        short: 'One Bar' },
@@ -43,6 +42,10 @@ function fmtDate(dateStr) {
   return new Date(dateStr + 'T12:00:00').toLocaleDateString('en-US', {
     weekday: 'short', month: 'short', day: 'numeric',
   })
+}
+
+function fmtMonthDay(dateStr) {
+  return new Date(dateStr + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
 const BLANK = {
@@ -681,13 +684,12 @@ function SongSearch({ onSelect, placeholder = 'Search for a song...' }) {
 
 // ─── Main page ───────────────────────────────────────────────────────────────
 export default function Admin() {
-  const { user, loading } = useAuth()
-  const adminEmails = (import.meta.env.VITE_ADMIN_EMAIL || '')
-    .split(',')
-    .map(e => e.trim().toLowerCase())
-    .filter(Boolean)
+  const { loading, isAdmin } = useAdmin()
 
   const [puzzles, setPuzzles]   = useState([])
+  // The first day of the two weeks puzzles holds, so a day isn't folded or
+  // opened on the last two weeks' rows while the next ones load.
+  const [loadedStart, setLoadedStart] = useState(null)
   const [weekOffset, setWeekOffset] = useState(0)
   const [form, setForm]         = useState(BLANK)
   const [showForm, setShowForm] = useState(false)
@@ -697,13 +699,15 @@ export default function Admin() {
   const [armedDeleteId, setArmedDeleteId] = useState(null)
   const [editingId, setEditingId] = useState(null)
   const [gamePuzzles, setGamePuzzles] = useState([])
+  // Days opened or folded by hand. A full day starts folded to one line, so
+  // the gaps stand out and two weeks fit on a screen or two; today and any
+  // day with a game missing start open.
+  const [flipped, setFlipped] = useState(() => new Set())
 
   const today = todayEST()
   const startDate = addDays(today, weekOffset * 14)
   const dates = dateRange(startDate, 14)
   const endDate = dates[dates.length - 1]
-
-  const isAdmin = !loading && !!user && adminEmails.length && adminEmails.includes((user.email || '').trim().toLowerCase())
 
   const fetchSchedule = useCallback(async () => {
     if (!isAdmin) return
@@ -714,18 +718,10 @@ export default function Admin() {
       .lte('scheduled_date', endDate)
       .order('scheduled_date')
     setPuzzles(data || [])
+    setLoadedStart(startDate)
   }, [isAdmin, startDate, endDate])
 
   useEffect(() => { fetchSchedule() }, [fetchSchedule])
-
-  // How many of the Tempify bot's drafts are waiting on Jett, for the link up
-  // top. Not games: the bot approves those itself (asksJett in lib/botStage).
-  const [botWaiting, setBotWaiting] = useState(null)
-  useEffect(() => {
-    if (!isAdmin) return
-    supabase.from('agent_items').select('id', { count: 'exact', head: true }).eq('status', 'waiting').neq('kind', 'puzzle')
-      .then(({ count, error }) => { if (!error) setBotWaiting(count ?? 0) })
-  }, [isAdmin])
 
   useEffect(() => {
     if (!showForm || !isAdmin) return
@@ -744,6 +740,15 @@ export default function Admin() {
     return () => clearTimeout(t)
   }, [armedDeleteId])
 
+  // The form is a sheet over the schedule, so the page behind it holds still.
+  // Two scrollers, like the result overlay: the window on the web, and
+  // .app-scroll-container in the iPhone app.
+  useEffect(() => {
+    if (!showForm) return undefined
+    document.body.classList.add('admin-sheet-open')
+    return () => document.body.classList.remove('admin-sheet-open')
+  }, [showForm])
+
   if (loading) return null
   if (!isAdmin) return <Navigate to="/" replace />
 
@@ -755,16 +760,32 @@ export default function Admin() {
 
   function openForm(date, gameSlug) {
     setEditingId(null)
+    setError(null)
     setForm({ ...BLANK, date, game: gameSlug })
     setShowForm(true)
-    setTimeout(() => document.getElementById('admin-form')?.scrollIntoView({ behavior: 'smooth' }), 50)
   }
 
   function openEdit(puzzle) {
     setEditingId(puzzle.id)
+    setError(null)
     setForm(parseRow(puzzle))
     setShowForm(true)
-    setTimeout(() => document.getElementById('admin-form')?.scrollIntoView({ behavior: 'smooth' }), 50)
+  }
+
+  function closeForm() {
+    setForm(BLANK)
+    setShowForm(false)
+    setEditingId(null)
+    setError(null)
+  }
+
+  function toggleDay(date) {
+    setFlipped(was => {
+      const next = new Set(was)
+      if (next.has(date)) next.delete(date)
+      else next.add(date)
+      return next
+    })
   }
 
   // Two taps: the first arms, the second deletes. The old button was an 11px
@@ -894,7 +915,7 @@ export default function Admin() {
         .limit(1)
       if (existing?.length > 0) {
         setSaving(false)
-        setError(`A ${form.game} puzzle already exists for ${form.date}. Use the ✎ button to edit it instead.`)
+        setError(`A ${form.game} puzzle already exists for ${form.date}. Close this and use its edit button on the schedule instead.`)
         return
       }
     }
@@ -905,59 +926,77 @@ export default function Admin() {
     setSaving(false)
     if (err) { setError(err.message); return }
     await fetchSchedule()
-    setForm(BLANK)
-    setShowForm(false)
-    setEditingId(null)
+    closeForm()
   }
+
+  // What stops a save, said in the bar beside the button, so it shows however
+  // far down the form is scrolled.
+  const gameShort = GAMES.find(g => g.slug === form.game)?.short ?? getGameName(form.game)
+  const taken = scheduled[`${form.date}|${form.game}`]
+  const dateTaken = taken && taken.id !== editingId ? taken : null
+  const songKey = presentedSongKeyFromForm(form)
+  const songUsed = songKey
+    ? gamePuzzles.find(p => p.id !== editingId && presentedSongKeyFromRow(form.game, p.answer, p.metadata) === songKey)
+    : null
+  const blocked = saving || !!dateTaken || !!songUsed
+  const problem = dateTaken
+    ? `There's already a ${gameShort} puzzle on ${fmtDate(form.date)} (${dateTaken.answer || 'no answer set'}). Close this and edit that one instead.`
+    : songUsed
+      ? `That song was already a ${gameShort} puzzle on ${fmtDate(songUsed.scheduled_date)}. Pick a different song.`
+      : error
+  const ready = loadedStart === startDate
 
   return (
     <div className="page-shell-admin">
-      <div style={{ marginBottom: '2rem' }}>
-        <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>admin</p>
-        <h1 style={{ fontSize: '22px', fontWeight: 500, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
-          Puzzle schedule
-        </h1>
-        <Link to="/admin/bot" className="btn-press" style={{
-          display: 'inline-block', marginTop: '0.85rem', padding: '9px 16px', borderRadius: '999px',
-          border: '1px solid var(--border)', fontSize: '13px', color: 'var(--text-primary)',
-        }}>
-          Tempify bot{botWaiting ? ` · ${botWaiting} to look at` : ''}
-        </Link>
-      </div>
+      <AdminTabs />
 
-      {/* Week navigation */}
-      <div className="admin-weeknav">
-        <button onClick={() => setWeekOffset(w => w - 1)} className="admin-weeknav__btn btn-press">
-          <Icon name="chevronLeft" size={13} />Prev
-        </button>
-        <button onClick={() => setWeekOffset(w => w + 1)} className="admin-weeknav__btn btn-press">
-          Next<Icon name="chevronRight" size={13} />
-        </button>
-        {weekOffset !== 0 && (
-          <button onClick={() => setWeekOffset(0)} className="admin-weeknav__btn admin-weeknav__btn--today btn-press">
-            Today
+      <div className="admin-toolbar">
+        <div className="admin-weeknav">
+          <button onClick={() => setWeekOffset(w => w - 1)} className="admin-weeknav__btn btn-press" aria-label="Two weeks back">
+            <Icon name="chevronLeft" size={15} />
           </button>
-        )}
-        <span className="admin-weeknav__range">{fmtDate(startDate)} - {fmtDate(endDate)}</span>
+          <span className="admin-weeknav__range">{fmtMonthDay(startDate)} - {fmtMonthDay(endDate)}</span>
+          <button onClick={() => setWeekOffset(w => w + 1)} className="admin-weeknav__btn btn-press" aria-label="Two weeks on">
+            <Icon name="chevronRight" size={15} />
+          </button>
+          {weekOffset !== 0 && (
+            <button onClick={() => setWeekOffset(0)} className="admin-weeknav__btn admin-weeknav__btn--today btn-press">
+              Today
+            </button>
+          )}
+        </div>
+        <button onClick={() => openForm('', 'one-bar')} className="admin-toolbar__add btn-press">
+          <Icon name="plus" size={14} strokeWidth={2.25} />Add puzzle
+        </button>
       </div>
 
-      {/* Schedule: one card per day, each game on its own full-width row so
-          nothing is truncated and the page never scrolls sideways. */}
+      {/* One card per day, each game on its own full-width row so nothing is
+          cut off and the page never scrolls sideways. A full day folds to its
+          header; tap it to see the day's songs. */}
       <div className="admin-schedule">
         {dates.map(date => {
           const filled = GAMES.filter(g => scheduled[`${date}|${g.slug}`]).length
+          const full = filled === GAMES.length
           const isToday = date === today
+          const open = ready && (isToday || !full) !== flipped.has(date)
           return (
-            <section key={date} className={`admin-day${isToday ? ' admin-day--today' : ''}`}>
-              <header className="admin-day__header">
+            <section key={date} className={`admin-day${isToday ? ' admin-day--today' : ''}${open ? '' : ' admin-day--folded'}`}>
+              <button
+                type="button"
+                className="admin-day__header"
+                onClick={() => toggleDay(date)}
+                aria-expanded={open}
+                disabled={!ready}
+              >
                 <span className="admin-day__date">{fmtDate(date)}</span>
                 {isToday && <span className="admin-day__today">today</span>}
-                <span className={`admin-day__count${filled === GAMES.length ? ' admin-day__count--full' : ''}`}>
-                  {filled}/{GAMES.length}
+                <span className={`admin-day__count${full ? ' admin-day__count--full' : ''}`}>
+                  {ready && (full ? <><Icon name="check" size={12} strokeWidth={2.5} />All {GAMES.length}</> : `${filled} of ${GAMES.length}`)}
                 </span>
-              </header>
+                <Icon name="chevronDown" size={14} className="admin-day__chevron" />
+              </button>
 
-              {GAMES.map(game => {
+              {open && GAMES.map(game => {
                 const existing = scheduled[`${date}|${game.slug}`]
                 const armed = existing && armedDeleteId === existing.id
                 return (
@@ -1006,22 +1045,30 @@ export default function Admin() {
         })}
       </div>
 
-      {/* Add puzzle form */}
+      {/* The form opens over the schedule rather than under two weeks of it,
+          and closing it leaves the schedule where it was. Tapping beside it
+          doesn't close it: that would throw away what was typed. */}
       {showForm && (
-        <div id="admin-form" style={{
-          padding: '1.75rem',
-          background: 'var(--surface)',
-          border: '1px solid var(--border)',
-          borderRadius: '10px',
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-            <p style={{ fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)' }}>
-              {editingId ? 'Edit puzzle' : 'Add puzzle'}
-            </p>
-            <button onClick={() => { setShowForm(false); setEditingId(null) }} style={{ color: 'var(--text-dim)', fontSize: '18px', background: 'none', border: 'none', cursor: 'pointer' }}>✕</button>
-          </div>
+        <div className="admin-sheet" role="dialog" aria-modal="true" aria-labelledby="admin-sheet-title">
+          <div className="admin-sheet__scrim" />
+          <div className="admin-sheet__panel">
+            <header className="admin-sheet__head">
+              <div style={{ minWidth: 0 }}>
+                <p id="admin-sheet-title" style={{ fontSize: '15px', fontWeight: 500, color: 'var(--text-primary)' }}>
+                  {editingId ? 'Edit puzzle' : 'Add puzzle'}
+                </p>
+                {form.date && (
+                  <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                    {gameShort} · {fmtDate(form.date)}
+                  </p>
+                )}
+              </div>
+              <button type="button" onClick={closeForm} className="admin-sheet__close btn-press" aria-label="Close without saving">
+                <Icon name="x" size={18} />
+              </button>
+            </header>
 
-          <form onSubmit={handleSubmit}>
+            <form id="admin-form" className="admin-sheet__body" onSubmit={handleSubmit}>
             {/* Song search - hidden for sampled and cover-or-not (they have their own search) */}
             {form.game !== 'sampled' && form.game !== 'cover-or-not' && !usesRounds(form) && (
               <SongSearch onSelect={song => {
@@ -1055,18 +1102,6 @@ export default function Admin() {
                 </select>
               </Field>
             </div>
-            {(() => {
-              const slotKey = `${form.date}|${form.game}`
-              const conflict = scheduled[slotKey]
-              if (!conflict || conflict.id === editingId) return null
-              return (
-                <p style={{ fontSize: '12px', color: '#ef4444', marginBottom: '0.75rem' }}>
-                  A {GAMES.find(g => g.slug === form.game)?.short ?? getGameName(form.game)} puzzle already exists for this date ({conflict.answer || 'no answer set'}).
-                  Use the ✎ button in the grid to edit it instead.
-                </p>
-              )
-            })()}
-
             {ROUNDS_GAMES[form.game] && !ROUNDS_ONLY.has(form.game) && (
               <Field label="Format">
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
@@ -1134,63 +1169,29 @@ export default function Admin() {
               {form.game === 'cover-or-not'    && <FlipFields       f={form} set={set} setGenre={v => set('genre', v)} />}
             </div>
 
-            {(() => {
-              const key = presentedSongKeyFromForm(form)
-              if (!key) return null
-              const dupe = gamePuzzles.find(p =>
-                p.id !== editingId && presentedSongKeyFromRow(form.game, p.answer, p.metadata) === key
-              )
-              if (!dupe) return null
-              return (
-                <p style={{ fontSize: '12px', color: '#ef4444', marginTop: '0.75rem' }}>
-                  This presented song has already been used as a {GAMES.find(g => g.slug === form.game)?.short ?? getGameName(form.game)} puzzle (scheduled {dupe.scheduled_date}). Pick a different song.
-                </p>
-              )
-            })()}
+            </form>
 
-            {error && (
-              <p style={{ fontSize: '12px', color: '#ef4444', marginTop: '0.75rem' }}>{error}</p>
-            )}
-
-            <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1.25rem' }}>
-              {(() => {
-                const dateConflict = !editingId && !!scheduled[`${form.date}|${form.game}`]
-                const songKey = presentedSongKeyFromForm(form)
-                const songConflict = !!songKey && gamePuzzles.some(p =>
-                  p.id !== editingId && presentedSongKeyFromRow(form.game, p.answer, p.metadata) === songKey
-                )
-                const blocked = saving || dateConflict || songConflict
-                return (
-                  <button type="submit" disabled={blocked} className="btn-press" style={{
-                    padding: '9px 20px', background: 'var(--amber)', border: 'none',
-                    borderRadius: '999px', color: '#0f0f0f', fontSize: '13px',
-                    fontWeight: 500, cursor: blocked ? 'not-allowed' : 'pointer', opacity: blocked ? 0.4 : 1,
-                  }}>
-                    {saving ? 'Saving…' : editingId ? 'Save changes' : 'Add puzzle'}
-                  </button>
-                )
-              })()}
-              <button type="button" onClick={() => { setForm(BLANK); setShowForm(false); setEditingId(null) }} style={{
-                padding: '9px 20px', background: 'transparent', border: '1px solid var(--border)',
-                borderRadius: '999px', color: 'var(--text-muted)', fontSize: '13px', cursor: 'pointer',
-              }}>Cancel</button>
-            </div>
-          </form>
+            <footer className="admin-sheet__foot">
+              {problem && (
+                <p style={{ fontSize: '12px', color: '#ef4444', lineHeight: 1.45, marginBottom: '0.65rem' }}>{problem}</p>
+              )}
+              <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
+                <button type="button" onClick={closeForm} className="btn-press" style={{
+                  padding: '11px 20px', background: 'transparent', border: '1px solid var(--border)',
+                  borderRadius: '999px', color: 'var(--text-muted)', fontSize: '13px', cursor: 'pointer',
+                }}>Cancel</button>
+                <button type="submit" form="admin-form" disabled={blocked} className="btn-press" style={{
+                  padding: '11px 22px', background: 'var(--amber)', border: 'none',
+                  borderRadius: '999px', color: '#0f0f0f', fontSize: '13px',
+                  fontWeight: 600, cursor: blocked ? 'not-allowed' : 'pointer', opacity: blocked ? 0.4 : 1,
+                }}>
+                  {saving ? 'Saving…' : editingId ? 'Save changes' : 'Add puzzle'}
+                </button>
+              </div>
+            </footer>
+          </div>
         </div>
       )}
-
-      {!showForm && (
-        <button onClick={() => setShowForm(true)} className="btn-press" style={{
-          padding: '9px 20px', background: 'transparent', border: '1px solid var(--border)',
-          borderRadius: '999px', color: 'var(--text-muted)', fontSize: '13px', cursor: 'pointer',
-        }}>
-          + Add puzzle
-        </button>
-      )}
-
-      <PlayCounts />
-      <GivePremium />
     </div>
   )
 }
-

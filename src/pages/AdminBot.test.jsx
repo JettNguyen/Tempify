@@ -15,8 +15,6 @@ vi.mock('../hooks/useAuth', () => ({
   useAuth: () => ({ user: { email: 'admin@example.com' }, loading: false }),
 }))
 
-vi.mock('./AdminPlayers', () => ({ PlayCounts: () => null }))
-
 vi.mock('../lib/oauth', () => ({ isNativeApp: () => db.native }))
 
 vi.mock('../lib/inAppBrowser', () => ({ openExternalUrlInApp: url => { db.opened.push(url) } }))
@@ -163,6 +161,22 @@ afterEach(() => {
 })
 
 describe('the Tempify bot page', () => {
+  it('counts what waits on Jett on the Bot tab, and drops it as he answers', async () => {
+    await render()
+    expect(container.querySelector('.admin-tabs__badge').textContent).toBe('2')
+    await click('Looks good')
+    expect(container.querySelector('.admin-tabs__badge').textContent).toBe('1')
+  })
+
+  it('shows the newest five things the bot did, and the rest on a tap', async () => {
+    db.log = Array.from({ length: 8 }, (_, i) => ({ id: i, at: '2026-11-24T14:00:00Z', summary: `Line ${i + 1}`, failed: false }))
+    await render()
+    expect(text()).toContain('Line 5')
+    expect(text()).not.toContain('Line 6')
+    await click('Show all 8')
+    expect(text()).toContain('Line 8')
+  })
+
   it('shows what is waiting, what was sent back, and the log', async () => {
     await render()
     expect(text()).toContain('To look at (2)')

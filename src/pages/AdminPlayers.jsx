@@ -1,10 +1,14 @@
 import { useState, useEffect, useCallback } from 'react'
+import { Navigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { todayEST, fmtDayShort, fmtMonthDayYear } from '../lib/date'
 import { getGameName } from '../lib/games'
+import AdminTabs, { useAdmin } from './AdminTabs'
 
-// Two panels for the marketing plan: the anonymous play counts from
-// migration 011, and Premium given by hand from migration 012.
+// Admin's Players part: two panels for the marketing plan, Premium given by
+// hand from migration 012, and the anonymous play counts from migration 011.
+// Giving Premium comes first since it's the short one: the counts run two
+// weeks down the page.
 
 const DAYS = 14
 
@@ -16,7 +20,7 @@ const inputStyle = {
 }
 
 const panelStyle = {
-  marginTop: '2.5rem', padding: '1.5rem', background: 'var(--surface)',
+  marginTop: '1.5rem', padding: '1.5rem', background: 'var(--surface)',
   border: '1px solid var(--border)', borderRadius: '10px',
 }
 
@@ -254,5 +258,18 @@ export function GivePremium() {
         </>
       )}
     </section>
+  )
+}
+
+export default function AdminPlayers() {
+  const { loading, isAdmin } = useAdmin()
+  if (loading) return null
+  if (!isAdmin) return <Navigate to="/" replace />
+  return (
+    <div className="page-shell-admin">
+      <AdminTabs />
+      <GivePremium />
+      <PlayCounts />
+    </div>
   )
 }

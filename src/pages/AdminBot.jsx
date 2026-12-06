@@ -1,20 +1,19 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Link, Navigate } from 'react-router-dom'
-import { useAuth } from '../hooks/useAuth'
+import { Navigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { fmtDayShort } from '../lib/date'
 import { getGameName } from '../lib/games'
 import { isNativeApp } from '../lib/oauth'
 import { openExternalUrlInApp } from '../lib/inAppBrowser'
 import {
-  DEFAULT_POST_AT, asksJett, backWhen, dayOf, goesUpWhen, handBackOf, isBotPost, isWithBot, jettsNote,
-  lineKind, needsJett, rowWhen, sendBackWarning, songOf, stageOf, summarize, swappedFrom,
+  DEFAULT_POST_AT, OPEN_ITEMS, asksJett, backWhen, dayOf, goesUpWhen, handBackOf, isBotPost, isWithBot, jettsNote,
+  lineKind, needsJett, rowWhen, sendBackWarning, songOf, stageOf, summarize, swappedFrom, waitingOnJett,
 } from '../lib/botStage'
 import Icon from '../components/Icon'
-import { PlayCounts } from './AdminPlayers'
+import AdminTabs, { useAdmin } from './AdminTabs'
 
-// The Tempify bot's side of Admin, on one screen for the phone: what needs
-// Jett, what the bot has, what went up, what it did, and the play counts. The
+// The Tempify bot's part of Admin, on one screen for the phone: what needs
+// Jett, what the bot has, what went up, and what it did. The
 // tables are migrations 014, 015, 017 and 018; the bot's prompt (in Drive) says
 // how it fills them.
 //
@@ -30,6 +29,10 @@ import { PlayCounts } from './AdminPlayers'
 
 const LOG_ROWS = 40
 const RECENT_POSTS = 7
+// How many of the bot's log lines and the recent posts show before "Show all",
+// so the page ends near what needs Jett instead of 40 lines down.
+const LOG_SHOWN = 5
+const POSTS_SHOWN = 3
 const CHECK_EVERY_MS = 30000
 const PICTURE_LINK_SECONDS = 3600
 
@@ -52,10 +55,65 @@ const cardStyle = { padding: '1rem 0', borderTop: '1px solid var(--border)' }
 const captionStyle = { fontSize: '13px', color: 'var(--text-muted)', lineHeight: 1.55, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }
 
 const buttonStyle = {
+  display: 'inline-flex', alignItems: 'center', gap: '6px',
   padding: '9px 16px', borderRadius: '999px', fontSize: '13px', cursor: 'pointer',
   border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-primary)',
 }
+
+// For a setting saved, not an answer to a card.
 const primaryStyle = { ...buttonStyle, background: 'var(--text-primary)', color: 'var(--bg)', border: '1px solid var(--text-primary)' }
+
+// Each answer looks like what it does, so they're told apart at a glance
+// rather than by reading the words: approving is green with a check, Posted
+// is blue with a paper plane, sending back is an amber outline with an arrow
+// back, and skipping is a red outline. Copy and Share are tools rather than
+// answers, so they stay plain. The second tap that confirms one is the same
+// color, filled in.
+const ANSWERS = {
+  approve: { icon: 'check', style: { background: 'var(--green)', borderColor: 'var(--green)', color: '#0b0b0b', fontWeight: 600 } },
+  posted: { icon: 'send', style: { background: '#3b82f6', borderColor: '#3b82f6', color: '#fff', fontWeight: 600 } },
+  back: {
+    icon: 'undo',
+    style: { borderColor: 'rgba(245, 158, 11, 0.6)', color: 'var(--amber)' },
+    filled: { background: 'var(--amber)', borderColor: 'var(--amber)', color: '#0f0f0f', fontWeight: 600 },
+  },
+  skip: {
+    icon: 'skipForward',
+    style: { borderColor: 'rgba(239, 68, 68, 0.55)', color: '#fca5a5' },
+    filled: { background: 'var(--red)', borderColor: 'var(--red)', color: '#fff', fontWeight: 600 },
+  },
+}
+
+function AnswerButton({ kind, filled = false, children, ...props }) {
+  const answer = ANSWERS[kind]
+  const look = filled && answer.filled ? answer.filled : answer.style
+  return (
+    <button
+      className="btn-press"
+      style={{ ...buttonStyle, ...look, opacity: props.disabled ? 0.45 : 1 }}
+      {...props}
+    >
+      <Icon name={answer.icon} size={14} strokeWidth={2.25} />
+      {children}
+    </button>
+  )
+}
+
+// The rest of a long list, behind a tap.
+function ShowAll({ total, shown, open, onToggle }) {
+  if (total <= shown) return null
+  return (
+    <button
+      className="btn-press tap-target"
+      onClick={onToggle}
+      aria-expanded={open}
+      style={{ ...tagStyle, display: 'inline-flex', alignItems: 'center', gap: '4px', background: 'none', border: 0, padding: '10px 0 0', cursor: 'pointer' }}
+    >
+      {open ? 'Show fewer' : `Show all ${total}`}
+      <Icon name={open ? 'chevronUp' : 'chevronDown'} size={12} />
+    </button>
+  )
+}
 
 const pillStyle = {
   display: 'inline-flex', alignItems: 'center', gap: '5px', marginBottom: '6px',
@@ -312,19 +370,19 @@ function Answer({ item, approve, posted, back, skip, warning, onDecide, children
       <div style={buttonRowStyle}>
         {shown === null && (
           <>
-            {approve && <button style={primaryStyle} className="btn-press" disabled={saving} onClick={() => decide({ status: 'approved' })}>{approve}</button>}
-            {posted && <button style={primaryStyle} className="btn-press" onClick={() => open('posted')}>Posted</button>}
-            {back && <button style={buttonStyle} className="btn-press" onClick={() => open('back')}>Send back</button>}
-            {skip && <button style={approve || posted ? buttonStyle : primaryStyle} className="btn-press" onClick={() => open('skip')}>Skip it</button>}
+            {approve && <AnswerButton kind="approve" disabled={saving} onClick={() => decide({ status: 'approved' })}>{approve}</AnswerButton>}
+            {posted && <AnswerButton kind="posted" onClick={() => open('posted')}>Posted</AnswerButton>}
+            {back && <AnswerButton kind="back" onClick={() => open('back')}>Send back</AnswerButton>}
+            {skip && <AnswerButton kind="skip" onClick={() => open('skip')}>Skip it</AnswerButton>}
             {children}
           </>
         )}
         {shown === 'back' && (
           <>
-            <button style={primaryStyle} className="btn-press" disabled={saving || !text.trim()}
+            <AnswerButton kind="back" filled disabled={saving || !text.trim()}
               onClick={() => decide({ status: 'sent_back', note: text.trim() })}>
               Send back
-            </button>
+            </AnswerButton>
             <button style={buttonStyle} className="btn-press" onClick={() => setMode(null)}>Cancel</button>
           </>
         )}
@@ -332,10 +390,10 @@ function Answer({ item, approve, posted, back, skip, warning, onDecide, children
           <>
             {/* auto_post off is how the bot's dashboard knows Jett put it up,
                 and what gets it into "What the bot did". */}
-            <button style={primaryStyle} className="btn-press" disabled={saving}
+            <AnswerButton kind="posted" disabled={saving}
               onClick={() => decide({ status: 'posted', link: text.trim() || null, auto_post: false })}>
               Save
-            </button>
+            </AnswerButton>
             <button style={buttonStyle} className="btn-press" onClick={() => setMode(null)}>Cancel</button>
           </>
         )}
@@ -343,10 +401,10 @@ function Answer({ item, approve, posted, back, skip, warning, onDecide, children
           <>
             {/* The bot only takes approved rows with auto_post on, so this
                 ends the row without a status of its own. */}
-            <button style={primaryStyle} className="btn-press" disabled={saving}
+            <AnswerButton kind="skip" filled disabled={saving}
               onClick={() => decide({ status: 'approved', auto_post: false })}>
               Skip it
-            </button>
+            </AnswerButton>
             <button style={buttonStyle} className="btn-press" onClick={() => setMode(null)}>Cancel</button>
           </>
         )}
@@ -638,12 +696,7 @@ function PostingTime({ postAt, onSave }) {
 }
 
 export default function AdminBot() {
-  const { user, loading } = useAuth()
-  const adminEmails = (import.meta.env.VITE_ADMIN_EMAIL || '')
-    .split(',')
-    .map(e => e.trim().toLowerCase())
-    .filter(Boolean)
-  const isAdmin = !loading && !!user && adminEmails.length && adminEmails.includes((user.email || '').trim().toLowerCase())
+  const { loading, isAdmin } = useAdmin()
 
   const [items, setItems] = useState(null)
   const [log, setLog] = useState(null)
@@ -654,6 +707,8 @@ export default function AdminBot() {
   const [postAt, setPostAt] = useState(null)
   const [checkedAt, setCheckedAt] = useState(null)
   const [missedCheck, setMissedCheck] = useState(false)
+  const [allLog, setAllLog] = useState(false)
+  const [allPosts, setAllPosts] = useState(false)
 
   // Goes up with every check and every save, so an answer can tell it's out of
   // date: a check that left before a tap would put the card back how it was.
@@ -665,7 +720,7 @@ export default function AdminBot() {
     const [open, done, shared] = await Promise.all([
       // Open items, and posts Jett told the bot to put up that it hasn't yet.
       supabase.from('agent_items').select('*')
-        .or('status.in.(waiting,sent_back),and(status.eq.approved,auto_post.is.true)')
+        .or(OPEN_ITEMS)
         .order('due_on', { ascending: true, nullsFirst: false })
         .order('created_at', { ascending: true }),
       supabase.from('agent_log').select('*').order('at', { ascending: false }).limit(LOG_ROWS),
@@ -753,21 +808,13 @@ export default function AdminBot() {
 
   return (
     <div className="page-shell-admin">
-      <Link to="/admin" style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Back to puzzles</Link>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: '12px' }}>
-        <div>
-          <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '1.25rem 0 0.35rem' }}>admin</p>
-          <h1 style={{ fontSize: '22px', fontWeight: 500, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
-            Tempify bot
-          </h1>
-        </div>
-        {checkedAt && (
-          <span style={{ ...tagStyle, display: 'inline-flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
-            <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: missedCheck ? 'var(--amber)' : 'var(--green)' }} />
-            Checked {fmtChecked(checkedAt)}
-          </span>
-        )}
-      </div>
+      <AdminTabs botCount={items ? waitingOnJett(list) : null} />
+      {checkedAt && (
+        <p style={{ ...tagStyle, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+          <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: missedCheck ? 'var(--amber)' : 'var(--green)' }} />
+          Checked {fmtChecked(checkedAt)}
+        </p>
+      )}
 
       {missing && (
         <p style={{ ...noteStyle, marginTop: '1rem' }}>
@@ -830,8 +877,9 @@ export default function AdminBot() {
         <section style={panelStyle}>
           <p style={titleStyle}>Recent posts</p>
           <div style={{ marginTop: '0.5rem' }}>
-            {recent.map(item => <RecentPost key={item.id} item={item} />)}
+            {(allPosts ? recent : recent.slice(0, POSTS_SHOWN)).map(item => <RecentPost key={item.id} item={item} />)}
           </div>
+          <ShowAll total={recent.length} shown={POSTS_SHOWN} open={allPosts} onToggle={() => setAllPosts(o => !o)} />
         </section>
       )}
 
@@ -842,7 +890,7 @@ export default function AdminBot() {
           <p style={titleStyle}>What the bot did</p>
           {log.length === 0
             ? <p style={noteStyle}>Nothing yet. Each thing the bot makes or changes is listed here.</p>
-            : log.map(row => (
+            : (allLog ? log : log.slice(0, LOG_SHOWN)).map(row => (
               <div key={row.id} style={{ display: 'flex', gap: '12px', padding: '6px 0', borderTop: '1px solid var(--border)', fontSize: '13px' }}>
                 <span style={{ ...tagStyle, flex: '0 0 auto', minWidth: '96px', paddingTop: '1px' }}>{fmtWhen(row.at)}</span>
                 <span style={{ color: row.failed ? 'var(--red)' : 'var(--text-primary)', overflowWrap: 'anywhere' }}>
@@ -850,10 +898,9 @@ export default function AdminBot() {
                 </span>
               </div>
             ))}
+          <ShowAll total={log.length} shown={LOG_SHOWN} open={allLog} onToggle={() => setAllLog(o => !o)} />
         </section>
       )}
-
-      <PlayCounts />
     </div>
   )
 }

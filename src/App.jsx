@@ -39,6 +39,7 @@ import { isNativeApp } from './lib/oauth'
 // Admin is a large, single-user screen, so keep it out of everyone else's bundle.
 const Admin = lazy(() => import('./pages/Admin'))
 const AdminBot = lazy(() => import('./pages/AdminBot'))
+const AdminPlayers = lazy(() => import('./pages/AdminPlayers'))
 // Making a game pulls in the Hot 100 list, so only those who open it load it.
 const Make = lazy(() => import('./pages/Make'))
 
@@ -124,6 +125,7 @@ export default function App() {
                   <Route path="/make" element={<Make />} />
                   <Route path="/admin" element={<Admin />} />
                   <Route path="/admin/bot" element={<AdminBot />} />
+                  <Route path="/admin/players" element={<AdminPlayers />} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
               </PageTransition>

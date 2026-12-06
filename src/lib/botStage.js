@@ -175,6 +175,15 @@ export const isSentBackTooLate = item => item.status === 'sent_back' && isChartF
 
 export const needsJett = item => isHandedBack(item) || isUnapprovedPastDay(item) || isSentBackTooLate(item)
 
+/**
+ * The bot page's list, as a filter on agent_items: anything waiting or sent
+ * back, and posts Jett told the bot to put up that it hasn't yet.
+ */
+export const OPEN_ITEMS = 'status.in.(waiting,sent_back),and(status.eq.approved,auto_post.is.true)'
+
+/** How many cards wait on Jett's answer, for the badge on Admin's Bot tab. */
+export const waitingOnJett = items => items.filter(i => asksJett(i) || needsJett(i)).length
+
 /** What's in note if Jett wrote it, which the line about the puzzles he didn't. */
 export const jettsNote = item => (PUZZLES_CHANGED.test(item.note || '') ? null : item.note)
 
