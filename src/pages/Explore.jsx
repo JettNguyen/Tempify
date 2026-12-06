@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { useCompletion } from '../hooks/useCompletion'
 import { supabase } from '../lib/supabase'
+import { fetchAllRows } from '../lib/allRows'
 import { todayEST, fmtDayShort, fmtMonthDayYear } from '../lib/date'
 import { GENRES, GENRE_COLORS } from '../lib/genres'
 import { ALL_GAMES } from '../lib/games'
@@ -266,14 +267,25 @@ export default function Explore() {
   }, [allPuzzles, fetching, view, genresParam])
 
   const fetchData = useCallback(async () => {
+    // Both read in pages: Supabase stops at 1,000 rows a request, the archive
+    // is past that, and so is a player who has played every game every day.
     const [scoresRes, puzzlesRes] = await Promise.all([
-      user ? supabase.from('scores').select('game_slug, date_played').eq('user_id', user.id) : Promise.resolve({ data: null }),
-      supabase.from('puzzles')
-        .select('id, game_slug, scheduled_date, answer, genre, metadata')
+      user
+        ? fetchAllRows((from, to) => supabase.from('scores')
+          .select('game_slug, date_played', { count: 'exact' })
+          .eq('user_id', user.id)
+          .order('id')
+          .range(from, to))
+        : Promise.resolve({ data: null }),
+      fetchAllRows((from, to) => supabase.from('puzzles')
+        .select('id, game_slug, scheduled_date, answer, genre, metadata', { count: 'exact' })
         .lte('scheduled_date', todayStr)
         // Oldest first, so a browse row reads left to right in time and the
-        // newest puzzle lands at the end each row opens on.
-        .order('scheduled_date', { ascending: true }),
+        // newest puzzle lands at the end each row opens on. Then by id, so a
+        // day's five games keep one order from page to page.
+        .order('scheduled_date', { ascending: true })
+        .order('id')
+        .range(from, to)),
     ])
     if (scoresRes.data?.length) setPlayedSlugs(new Set(scoresRes.data.map(s => `${s.date_played}|${s.game_slug}`)))
     setAllPuzzles(puzzlesRes.data || [])
