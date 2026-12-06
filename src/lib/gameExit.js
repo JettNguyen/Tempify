@@ -43,10 +43,19 @@ function nextPath(path, dateParam) {
 // The button under a finished puzzle. Picking a single puzzle out of Explore is
 // a deliberate choice of that one puzzle, so the chain into the rest of the
 // day's rotation isn't what's wanted, so offer the way back to browsing instead.
+//
+// `onward` says it goes somewhere new, so the finished puzzle's own page offers
+// it too: the list at the end of the chain and Explore are where its Back link
+// already goes.
 export function resultAction(nextGame, params) {
   if (cameFromExplore(params.get('from'))) {
-    return { to: exitTarget(params), label: '← Back to Explore' }
+    return { to: exitTarget(params), label: '← Back to Explore', onward: false }
   }
   if (!nextGame) return null
-  return { to: nextPath(nextGame.path, archiveDate(params)), label: `${nextGame.label} →` }
+  return {
+    to: nextPath(nextGame.path, archiveDate(params)),
+    label: `${nextGame.label} →`,
+    name: nextGame.label,
+    onward: nextGame.path !== '/',
+  }
 }

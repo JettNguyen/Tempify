@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 import ShareButton from './ShareButton'
@@ -29,6 +29,10 @@ const LOSS_SPREAD = 330
 // the burst is over by then (its longest part ends near 1.7s), and the score
 // has been seen.
 const RATING_DELAY_MS = 2000
+// How long the result takes to arrive: the bar under it has slid into place by
+// 0.75s (resultBar in ResultOverlay.css). A tap outside the card before then
+// was aimed at something else, so it doesn't close the result.
+const SETTLE_MS = 800
 
 /** Stable per-spark jitter, so a re-render mid-flight can't redirect any of them. */
 function scatter(i, salt) {
@@ -74,6 +78,8 @@ export default function ResultCard({
     : guesses != null ? { guesses } : null
   const beatThem = challenge && (rounds ? (points ?? 0) > challenge.total : compareGuesses(guesses, challenge.guesses) > 0)
   const panelRef = useRef(null)
+  const barRef = useRef(null)
+  const openedAt = useRef(0)
 
   const timeLabel = isTimedGame(gameSlug) ? fmtTime(timeSeconds) : null
   // A points game says its score here instead: "Correct" means nothing on a
@@ -113,6 +119,12 @@ export default function ResultCard({
     return () => clearTimeout(wait)
   }, [justFinished, correct])
 
+  // Before the browser can hand over another tap, so the first one after the
+  // result appears is already measured against it.
+  useLayoutEffect(() => {
+    if (open) openedAt.current = performance.now()
+  }, [open])
+
   useEffect(() => {
     if (!open) return
     function onKey(e) { if (e.key === 'Escape') setOpen(false) }
@@ -132,12 +144,24 @@ export default function ResultCard({
     setCelebrate(false)
   }
 
+  // A tap outside the card closes it, but not one aimed at something else. A
+  // quick second tap on "See how you did", or a tap at the next game while the
+  // bar was still sliding up, landed here and closed the result, which left
+  // the player on the puzzle they had just finished. So did a tap that only
+  // just missed a button in the bar.
+  function closeFromOutside(e) {
+    if (performance.now() - openedAt.current < SETTLE_MS) return
+    const bar = barRef.current?.getBoundingClientRect()
+    if (bar && e.clientY >= bar.top) return
+    close()
+  }
+
   // The dialog is the whole overlay, so the bar pinned under the card counts as
   // part of it: a screen reader kept inside the card alone could never reach
   // Close or the next game.
   const overlay = (
     <div className="result-overlay" role="dialog" aria-modal="true" aria-label={`${status}. ${answer}`}>
-      <div className="result-overlay__scrim" onClick={close} />
+      <div className="result-overlay__scrim" onClick={closeFromOutside} />
 
       <div
         className={`result-overlay__glow result-overlay__glow--${correct ? 'win' : 'loss'}`}
@@ -236,7 +260,7 @@ export default function ResultCard({
 
       {/* Pinned to the bottom of the screen, under the thumb, however far the
           board scrolls. */}
-      <div className="result-overlay__bar">
+      <div ref={barRef} className="result-overlay__bar">
         <div className="result-overlay__bar-row">
           <button type="button" className="result-overlay__close btn-press" onClick={close} aria-label="Close results">
             <Icon name="x" size={17} strokeWidth={2.25} />
@@ -267,26 +291,35 @@ export default function ResultCard({
   return (
     <>
       {/* Left on the page whether the overlay is up or not: closing the result
-          shouldn't cost you the answer, and this is also the way back in. */}
-      <button
-        type="button"
-        className={`result-stub btn-press${correct ? ' result-stub--correct' : ''}`}
-        onClick={() => setOpen(true)}
-      >
-        <span className={`result-stub__mark${correct ? ' result-stub__mark--correct' : ''}`}>
-          <Icon name={correct ? 'check' : 'x'} size={13} strokeWidth={2.75} />
-        </span>
-        <span className="result-stub__text">
-          <span className="result-stub__status">
-            {status}{timeLabel ? ` · ${timeLabel}` : ''}
+          shouldn't cost you the answer, and this is also the way back in. The
+          next game sits beside it, so a closed result is never a dead end. */}
+      <div className="result-stub-row">
+        <button
+          type="button"
+          className={`result-stub btn-press${correct ? ' result-stub--correct' : ''}`}
+          onClick={() => setOpen(true)}
+        >
+          <span className={`result-stub__mark${correct ? ' result-stub__mark--correct' : ''}`}>
+            <Icon name={correct ? 'check' : 'x'} size={13} strokeWidth={2.75} />
           </span>
-          <span className="result-stub__answer">{answer}</span>
-        </span>
-        <span className="result-stub__cta">
-          <span>See results</span>
-          <Icon name="chevronRight" size={13} strokeWidth={2.25} />
-        </span>
-      </button>
+          <span className="result-stub__text">
+            <span className="result-stub__status">
+              {status}{timeLabel ? ` · ${timeLabel}` : ''}
+            </span>
+            <span className="result-stub__answer">{answer}</span>
+          </span>
+          <span className="result-stub__cta">
+            <span>See results</span>
+            <Icon name="chevronRight" size={13} strokeWidth={2.25} />
+          </span>
+        </button>
+        {action?.onward && (
+          <Link to={action.to} replace className="result-stub__next btn-press" aria-label={`Go on to ${action.name}`}>
+            <span className="result-stub__next-label">{action.name}</span>
+            <Icon name="chevronRight" size={14} strokeWidth={2.5} />
+          </Link>
+        )}
+      </div>
 
       {open && createPortal(overlay, document.body)}
     </>

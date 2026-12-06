@@ -116,11 +116,21 @@
    THE STRIP LEFT ON THE PAGE
    ================================ */
 
+/* The strip and the next game beside it. A finished puzzle always has a way
+   on from its own page: before this, a closed result left the strip's "See
+   results" as the only way to the next game, and it doesn't say so. */
+.result-stub-row {
+  margin-top: 1.5rem;
+  display: flex;
+  gap: 0.5rem;
+  animation: slideUp 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 /* Stands in for the result while the overlay is closed, and is the way back
    into it. Closing a result should never cost you the answer.  */
 .result-stub {
-  margin-top: 1.5rem;
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 0.7rem;
@@ -130,7 +140,6 @@
   border-radius: 10px;
   text-align: left;
   cursor: pointer;
-  animation: slideUp 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .result-stub--correct {
@@ -184,6 +193,40 @@
   font-size: var(--fs-2xs);
   font-weight: 600;
   color: var(--amber);
+}
+
+/* The same amber as the next game under the full result. Trims a long name
+   ("Cover or Not" on a small phone) rather than squeezing the strip to
+   nothing. */
+.result-stub__next {
+  flex: 0 1 auto;
+  max-width: 45%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 0.85rem 0 1rem;
+  border-radius: 10px;
+  background: var(--amber);
+  color: #0f0f0f;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  transition: scale var(--press-up), filter 0.2s ease;
+}
+
+.result-stub__next svg {
+  flex-shrink: 0;
+}
+
+.result-stub__next-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@media (hover: hover) {
+  .result-stub__next:hover {
+    filter: brightness(1.08);
+  }
 }
 
 .result-card__answer {

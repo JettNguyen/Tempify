@@ -755,7 +755,7 @@ body.is-scrolling button:not(:disabled):active {
     margin-bottom: 0.5rem;
   }
 
-  .page-shell--tight .result-stub {
+  .page-shell--tight .result-stub-row {
     margin-top: 0.75rem;
   }
 }
@@ -787,8 +787,11 @@ body.is-scrolling button:not(:disabled):active {
 /* Folded on a phone on its side, the result strip under a finished day's
    songs comes in closer and slimmer. */
 @media (orientation: landscape) and (min-width: 641px) and (max-height: 500px) and (pointer: coarse) {
-  .page-shell--tight .result-stub {
+  .page-shell--tight .result-stub-row {
     margin-top: 0.5rem;
+  }
+
+  .page-shell--tight .result-stub {
     padding-block: 0.5rem;
   }
 }
