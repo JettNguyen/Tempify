@@ -683,9 +683,10 @@ def said_in(name, text):
 def take(model, listener, text, names):
     """The take of a line to use, as (audio, seed, what the ear heard, {name key: how far off}).
     Now and then Ming runs on past a line or stops short of it, so a take far from the line's
-    length is never used. A line with no name in it keeps the first take that isn't, as it always
-    has; one with names (here: the names dicts said in it, each with "said", how the voice is given
-    it) keeps the first whose names are all within their bars, or the closest."""
+    length is never used. A line with no name or number in it keeps the first take that isn't; one
+    with names (here: the names dicts said in it, each with "said", how the voice is given it, and
+    its numbers from numbers_said) keeps the first whose names are all within their bars, or the
+    closest."""
     count = len(words_for(text).split())
     best = None
     for seed in range(NAME_TAKES if names else 4):
@@ -765,6 +766,16 @@ def pick_spellings(page, model, listener, names):
     return picks
 
 
+def numbers_said(text):
+    """The numbers in a line, written as digits there and out in words for the voice, each to be
+    heard like a name going by espeak's reading. Ming says a number right on most seeds and wrong
+    on some, and a line with no name in it kept its first take whatever was in it: 12/8/2026's card
+    said "11 weeks" as "thay-leevin" on seed 0 and right on seeds 1 to 3 (Jett sent it back on
+    12/3). "Number 11" is heard with a linking r before the eleven, about 0.15, under GUESSED."""
+    return [{"key": f"number {d}", "said": d, "meant": espeak(d), "bar": GUESSED}
+            for d in dict.fromkeys(re.findall(r"(?<![\w'])\d+(?!\w)", text))]
+
+
 def speak(page, model, listener, names, picks):
     """Says each of the template's lines, with these spellings for the names. Returns the lines;
     each one's sound, and for the page how long it takes and, for the lines whose words land one
@@ -773,9 +784,12 @@ def speak(page, model, listener, names, picks):
     spoken, heard_lines = {}, []
     lines = lines_for(page, picks)
     for line in lines:
-        audio, seed, said, costs = take(model, listener, line["text"], names_said(names, picks, line["text"]))
-        heard_lines.append({"key": line["key"], "said": line["text"], "heard": " ".join(said),
-                            "take": seed, **({"names": costs} if costs else {})})
+        audio, seed, said, costs = take(model, listener, line["text"],
+                                        names_said(names, picks, line["text"]) + numbers_said(line["text"]))
+        named = {k: v for k, v in costs.items() if not k.startswith("number ")}
+        numbers = {k[7:]: v for k, v in costs.items() if k.startswith("number ")}
+        heard_lines.append({"key": line["key"], "said": line["text"], "heard": " ".join(said), "take": seed,
+                            **({"names": named} if named else {}), **({"numbers": numbers} if numbers else {})})
         if line["key"] == "options":
             audio = tightened(audio, VOICE_RATE, LETTER_PAUSE)
         info = {"dur": round(len(audio) / VOICE_RATE, 3)}
